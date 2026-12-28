@@ -18,6 +18,7 @@ on:
           - all
           - rodin
           - beryl
+          - cph2333
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -34,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [rodin, beryl]
+        project: [cph2333]
 
     steps:
       - name: Checkout
