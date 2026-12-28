@@ -172,17 +172,24 @@ def extract_boot_kernel(path: Path) -> BootInfo:
     if boot[:8] != b"ANDROID!":
         fail("输入不是 Android boot image（缺少 ANDROID! magic）")
     kernel_size = u32(boot, 8)
-    header_size = u32(boot, 20)
     header_version = u32(boot, 40)
-    expected_header_sizes = {3: 0x62C, 4: 0x630}
-    if header_version not in expected_header_sizes:
-        fail(f"只支持 Android boot header v3/v4，实际 v{header_version}")
-    if header_size != expected_header_sizes[header_version]:
-        fail(
-            f"boot header_size 与 v{header_version} 不符: "
-            f"0x{header_size:x} != 0x{expected_header_sizes[header_version]:x}"
-        )
-    kernel_offset = align_up(header_size, 4096)
+    if header_version in (0, 1, 2):
+        page_size = u32(boot, 36) or 4096
+        header_size = u32(boot, 1644) if header_version >= 1 and len(boot) >= 1648 else page_size
+        if header_size == 0:
+            header_size = page_size
+        kernel_offset = align_up(header_size, page_size)
+    else:
+        header_size = u32(boot, 20)
+        expected_header_sizes = {3: 0x62C, 4: 0x630}
+        if header_version not in expected_header_sizes:
+            fail(f"只支持 Android boot header v0-v4，实际 v{header_version}")
+        if header_size != expected_header_sizes[header_version]:
+            fail(
+                f"boot header_size 与 v{header_version} 不符: "
+                f"0x{header_size:x} != 0x{expected_header_sizes[header_version]:x}"
+            )
+        kernel_offset = align_up(header_size, 4096)
     if kernel_size < 0x10000:
         fail(f"kernel_size 异常过小: 0x{kernel_size:x}")
     kernel_end = kernel_offset + kernel_size

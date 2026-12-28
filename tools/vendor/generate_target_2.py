@@ -188,17 +188,24 @@ def extract_boot_kernel(path: Path) -> BootInfo:
     if boot[:8] != b"ANDROID!":
         fail("输入不是 Android boot image（缺少 ANDROID! magic）")
     kernel_size = u32(boot, 8)
-    header_size = u32(boot, 20)
     header_version = u32(boot, 40)
-    expected_header_sizes = {3: 0x62C, 4: 0x630}
-    if header_version not in expected_header_sizes:
-        fail(f"只支持 Android boot header v3/v4，实际 v{header_version}")
-    if header_size != expected_header_sizes[header_version]:
-        fail(
-            f"boot header_size 与 v{header_version} 不符: "
-            f"0x{header_size:x} != 0x{expected_header_sizes[header_version]:x}"
-        )
-    kernel_offset = align_up(header_size, 4096)
+    if header_version in (0, 1, 2):
+        page_size = u32(boot, 36) or 4096
+        header_size = u32(boot, 1644) if header_version >= 1 and len(boot) >= 1648 else page_size
+        if header_size == 0:
+            header_size = page_size
+        kernel_offset = align_up(header_size, page_size)
+    else:
+        header_size = u32(boot, 20)
+        expected_header_sizes = {3: 0x62C, 4: 0x630}
+        if header_version not in expected_header_sizes:
+            fail(f"只支持 Android boot header v0-v4，实际 v{header_version}")
+        if header_size != expected_header_sizes[header_version]:
+            fail(
+                f"boot header_size 与 v{header_version} 不符: "
+                f"0x{header_size:x} != 0x{expected_header_sizes[header_version]:x}"
+            )
+        kernel_offset = align_up(header_size, 4096)
     if kernel_size < 0x10000:
         fail(f"kernel_size 异常过小: 0x{kernel_size:x}")
     kernel_end = kernel_offset + kernel_size
@@ -384,31 +391,35 @@ def locate_token_tables(data: bytes) -> tuple[int, int, tuple[int, ...]]:
 
 def locate_markers(data: bytes, token_table_off: int) -> tuple[int, tuple[int, ...]]:
     candidates: dict[int, tuple[int, ...]] = {}
-    for padding in range(0, 32, 4):
-        end = token_table_off - padding
-        if end < 8 or end & 3:
-            continue
-        if padding and any(data[end:token_table_off]):
-            continue
-        p = end - 4
-        current = u32(data, p)
-        reverse = [current]
-        while p >= 4 and len(reverse) < 1_000_000:
-            previous = u32(data, p - 4)
-            if previous >= current:
-                break
-            reverse.append(previous)
-            p -= 4
-            current = previous
-            if previous == 0:
-                break
-        if reverse[-1] != 0:
-            continue
-        values = tuple(reversed(reverse))
-        if len(values) < 16 or values[-1] > token_table_off:
-            continue
-        start = end - 4 * len(values)
-        candidates[start] = values
+    window = 0x40000
+    lower = max(0, token_table_off - window)
+    start_pos = align_up(lower, 8)
+    for stride in (4, 8):
+        pos = start_pos
+        while pos + stride * 16 <= token_table_off:
+            if stride == 8:
+                first = u64(data, pos)
+            else:
+                first = u32(data, pos)
+            if first != 0:
+                pos += 8
+                continue
+            values = [0]
+            q = pos + stride
+            end = q
+            while q + stride <= token_table_off:
+                cur = u64(data, q) if stride == 8 else u32(data, q)
+                if cur > 0xFFFFFFFF:
+                    break
+                delta = cur - values[-1]
+                if delta < 0x200 or delta > 0x40000:
+                    break
+                values.append(cur)
+                q += stride
+                end = q
+            if len(values) >= 16 and values[-1] <= token_table_off and not any(data[end:token_table_off]):
+                candidates[pos] = tuple(values)
+            pos += 8
     if len(candidates) != 1:
         fail(
             "kallsyms markers 候选不唯一: "
@@ -450,7 +461,7 @@ def validate_names_candidate(
             pos = compressed_symbol_end(data, pos, markers_off)
     except GenerationError:
         return False, pos
-    if pos > markers_off or markers_off - pos > 7:
+    if pos > markers_off or markers_off - pos > 512:
         return False, pos
     if any(data[pos:markers_off]):
         return False, pos
@@ -468,7 +479,7 @@ def locate_names(
         num = u32(data, num_off)
         if not (min_num <= num <= max_num):
             continue
-        for gap in range(4, 68, 4):
+        for gap in range(4, 516, 4):
             names_off = num_off + gap
             if names_off >= markers_off:
                 break
@@ -563,7 +574,7 @@ def locate_u32_offset_table(
             pos += 1
             continue
         values = struct.unpack_from(f"<{len(names)}I", data, pos)
-        if values[-1] != image_size:
+        if values[-1] > image_size or values[-1] + 0x400000 < image_size:
             pos += 4
             continue
         if any(value > image_size for value in values):

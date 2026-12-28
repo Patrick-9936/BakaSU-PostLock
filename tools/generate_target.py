@@ -800,7 +800,7 @@ def fallback_generate_without_btf(args: argparse.Namespace, profile: dict[str, i
         sym_macro("INIT_UTS_NS_OFF", "init_uts_ns"),
         sym_macro("EMPTY_ZERO_PAGE_OFF", "empty_zero_page"),
         sym_macro("ROOT_TASK_GROUP_OFF", "root_task_group"),
-        sym_macro("SELINUX_BLOB_SIZES_OFF", "selinux_blob_sizes"),
+        sym_macro("SELINUX_BLOB_SIZES_OFF", "selinux_blob_sizes", required=False),
         sym_macro("SECURITY_HOOK_HEADS_OFF", "security_hook_heads", required=False),
         sym_macro("KMALLOC_CACHES_OFF", "kmalloc_caches"),
         sym_macro("ANON_PIPE_BUF_OPS_OFF", "anon_pipe_buf_ops"),
